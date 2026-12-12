@@ -6,6 +6,12 @@ enum Site: String, CaseIterable, Identifiable {
     case deepPocket = "DeepPocket"
 
     var id: String { rawValue }
+    var storeID: UUID {   // separate, persistent storage per site (iOS 17+)
+        switch self {
+        case .stockRoI:   return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000001")!
+        case .deepPocket: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000002")!
+        }
+    }
     var url: URL {
         switch self {
         case .stockRoI:   return URL(string: "https://www.txsolve.com/stockroi99")!
@@ -17,6 +23,7 @@ enum Site: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @StateObject private var store = WebStore()
     @State private var selected: Site?
+    @AppStorage("lastSite") private var lastSite = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,6 +31,7 @@ struct ContentView: View {
                 ForEach(Site.allCases) { site in
                     Button {
                         selected = site
+                        lastSite = site.rawValue
                         store.show(site)
                     } label: {
                         Text(site.rawValue)
@@ -48,6 +56,12 @@ struct ContentView: View {
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            }
+        }
+        .onAppear {
+            if selected == nil, let site = Site(rawValue: lastSite) {
+                selected = site
+                store.show(site)   // reopen last used site automatically
             }
         }
     }

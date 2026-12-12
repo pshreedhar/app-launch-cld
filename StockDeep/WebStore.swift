@@ -16,7 +16,12 @@ final class WebStore: NSObject, ObservableObject {
         if let existing = views[site] { return existing }
 
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()                       // persistent cookies/localStorage
+        if #available(iOS 17.0, *) {
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: site.storeID) // isolated + persistent
+        } else {
+            config.websiteDataStore = .default()
+        }
+        installLocalStorageBackup(on: config.userContentController, site: site)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []       // autoplay allowed
         config.allowsAirPlayForMediaPlayback = true
@@ -170,5 +175,51 @@ extension WebStore: WKDownloadDelegate {
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+    }
+}
+
+// MARK: - localStorage backup (native copy, restored if WebKit loses it)
+extension WebStore: WKScriptMessageHandler {
+    private func key(_ site: Site) -> String { "ls_backup_\(site.rawValue)" }
+
+    func installLocalStorageBackup(on ucc: WKUserContentController, site: Site) {
+        let handler = "lsSync_\(site.rawValue)"
+        let snapshot = UserDefaults.standard.string(forKey: key(site)) ?? "null"
+        let js = """
+        (function(){
+          if (window.top !== window) return;
+          try {
+            var snap = \(snapshot);
+            if (snap && localStorage.length === 0) {
+              for (var k in snap) { localStorage.setItem(k, snap[k]); }
+            }
+          } catch(e) {}
+          var timer = null;
+          function dump(){
+            try {
+              var o = {};
+              for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); o[k] = localStorage.getItem(k); }
+              window.webkit.messageHandlers.\(handler).postMessage(JSON.stringify(o));
+            } catch(e) {}
+          }
+          function later(){ clearTimeout(timer); timer = setTimeout(dump, 300); }
+          try {
+            var P = Storage.prototype, s = P.setItem, r = P.removeItem, c = P.clear;
+            P.setItem    = function(){ var x = s.apply(this, arguments); if (this === window.localStorage) later(); return x; };
+            P.removeItem = function(){ var x = r.apply(this, arguments); if (this === window.localStorage) later(); return x; };
+            P.clear      = function(){ var x = c.apply(this, arguments); if (this === window.localStorage) later(); return x; };
+          } catch(e) {}
+          document.addEventListener('visibilitychange', dump);
+          window.addEventListener('pagehide', dump);
+        })();
+        """
+        ucc.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.add(self, name: handler)
+    }
+
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let json = message.body as? String,
+              let site = Site.allCases.first(where: { message.name == "lsSync_\($0.rawValue)" }) else { return }
+        UserDefaults.standard.set(json, forKey: key(site))
     }
 }
