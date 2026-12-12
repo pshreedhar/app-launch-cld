@@ -1,0 +1,39 @@
+name: StockDeep
+options:
+  bundleIdPrefix: com.txsolve
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  StockDeep:
+    type: application
+    platform: iOS
+    sources: [StockDeep]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.txsolve.stockdeep
+        PRODUCT_NAME: StockDeep
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"
+    info:
+      path: StockDeep/Info.plist
+      properties:
+        CFBundleDisplayName: StockDeep
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInWebContent: true
+        NSCameraUsageDescription: This app needs camera access for web features.
+        NSMicrophoneUsageDescription: This app needs microphone access for web features.
+        NSPhotoLibraryUsageDescription: This app needs photo library access for uploads.
+        NSPhotoLibraryAddUsageDescription: This app saves downloaded images to your library.
+        NSLocationWhenInUseUsageDescription: This app needs your location for web features.
+        NSBluetoothAlwaysUsageDescription: This app may use Bluetooth for web features.
+        NSMotionUsageDescription: This app needs motion access for web features.
+        NSFaceIDUsageDescription: This app may use Face ID for web features.
