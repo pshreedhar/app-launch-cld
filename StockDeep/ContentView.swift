@@ -5,6 +5,7 @@ enum Site: String, CaseIterable, Identifiable {
     case stockRoI = "StockRoI"
     case deepPocket = "DeepPocket"
     case favourites = "Favourites"
+    case memorygame = "MemoryGame"
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum Site: String, CaseIterable, Identifiable {
         case .stockRoI:   return "StockRoI"
         case .deepPocket: return "DeepPocket"
         case .favourites: return "Favourites"
+        case .memorygame: return "MemoryGame"        
         }
     }
 
@@ -21,6 +23,7 @@ enum Site: String, CaseIterable, Identifiable {
         case .stockRoI:   return "chart.line.uptrend.xyaxis"
         case .deepPocket: return "creditcard.fill"
         case .favourites: return "star.fill"
+        case .memorygame: return "memorychip"        
         }
     }
 
@@ -29,6 +32,8 @@ enum Site: String, CaseIterable, Identifiable {
         case .stockRoI:   return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000001")!
         case .deepPocket: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000002")!
         case .favourites: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000003")!
+        case .memorygame: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000004")!
+
         }
     }
 
@@ -37,6 +42,8 @@ enum Site: String, CaseIterable, Identifiable {
         case .stockRoI:   return URL(string: "https://www.txsolve.com/stockroi99")!
         case .deepPocket: return URL(string: "https://www.txsolve.com/testdp")!
         case .favourites: return URL(string: "https://www.txsolve.com/ungalchoice99")!
+        case .memorygame: return URL(string: "https://www.txsolve.com/memorygame")!
+
         }
     }
 }
