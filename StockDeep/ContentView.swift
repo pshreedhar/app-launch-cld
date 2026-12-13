@@ -4,64 +4,61 @@ import WebKit
 enum Site: String, CaseIterable, Identifiable {
     case stockRoI = "StockRoI"
     case deepPocket = "DeepPocket"
+    case favourites = "Favourites"
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .stockRoI:   return "StockRoI"
+        case .deepPocket: return "DeepPocket"
+        case .favourites: return "Favourites"
+        }
+    }
+
+    var icon: String {   // SF Symbol shown in the tab bar
+        switch self {
+        case .stockRoI:   return "chart.line.uptrend.xyaxis"
+        case .deepPocket: return "creditcard.fill"
+        case .favourites: return "star.fill"
+        }
+    }
+
     var storeID: UUID {   // separate, persistent storage per site (iOS 17+)
         switch self {
         case .stockRoI:   return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000001")!
         case .deepPocket: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000002")!
+        case .favourites: return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000003")!
         }
     }
+
     var url: URL {
         switch self {
         case .stockRoI:   return URL(string: "https://www.txsolve.com/stockroi99")!
         case .deepPocket: return URL(string: "https://www.txsolve.com/testdp")!
+        case .favourites: return URL(string: "https://www.txsolve.com/ungalchoice99")!
         }
     }
 }
 
 struct ContentView: View {
     @StateObject private var store = WebStore()
-    @State private var selected: Site?
-    @AppStorage("lastSite") private var lastSite = ""
+    @AppStorage("lastSite") private var lastSite = Site.stockRoI.rawValue
+
+    init() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                ForEach(Site.allCases) { site in
-                    Button {
-                        selected = site
-                        lastSite = site.rawValue
-                        store.show(site)
-                    } label: {
-                        Text(site.rawValue)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(selected == site ? Color.blue : Color.gray.opacity(0.2))
-                            .foregroundColor(selected == site ? .white : .primary)
-                            .cornerRadius(10)
-                    }
-                }
-            }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-
-            ZStack {
-                if let site = selected {
-                    WebViewHost(webView: store.webView(for: site))
-                        .id(site)
-                } else {
-                    Text("Tap a button to load a site")
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-        }
-        .onAppear {
-            if selected == nil, let site = Site(rawValue: lastSite) {
-                selected = site
-                store.show(site)   // reopen last used site automatically
+        TabView(selection: $lastSite) {
+            ForEach(Site.allCases) { site in
+                WebViewHost(webView: store.webView(for: site))
+                    .onAppear { store.show(site) }   // loads on first visit, keeps state afterwards
+                    .tabItem { Label(site.title, systemImage: site.icon) }
+                    .tag(site.rawValue)
             }
         }
     }
