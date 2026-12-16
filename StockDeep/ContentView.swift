@@ -14,7 +14,7 @@ enum Site: String, CaseIterable, Identifiable {
         case .stockRoI:   return "StockRoI"
         case .deepPocket: return "DeepPocket"
         case .favourites: return "Favourites"
-        case .memoryGame: return "MemoryGym"
+        case .memoryGame: return "MemoryGame"
         }
     }
 
@@ -50,6 +50,8 @@ struct ContentView: View {
     @StateObject private var store = WebStore()
     @AppStorage("lastSite") private var lastSite = Site.stockRoI.rawValue
     @State private var visited: Set<String> = []
+    @State private var diagMessage = ""
+    @State private var showDiag = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,26 +74,44 @@ struct ContentView: View {
             visited.insert(start.rawValue)
             store.show(start)
         }
+        .alert("Storage check", isPresented: $showDiag) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(diagMessage)
+        }
     }
 
     private var tabBar: some View {
         HStack(spacing: 0) {
             ForEach(Site.allCases) { site in
-                Button { select(site) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: site.icon).font(.system(size: 20))
-                        Text(site.title).font(.system(size: 10))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 8).padding(.bottom, 4)
-                    .foregroundColor(site.rawValue == lastSite ? .accentColor : .gray)
-                    .contentShape(Rectangle())
+                VStack(spacing: 3) {
+                    Image(systemName: site.icon).font(.system(size: 20))
+                    Text(site.title).font(.system(size: 10))
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8).padding(.bottom, 4)
+                .foregroundColor(site.rawValue == lastSite ? .accentColor : .gray)
+                .contentShape(Rectangle())
+                .onTapGesture { select(site) }
+                .onLongPressGesture(minimumDuration: 0.7) { runDiagnostics(site) }   // hold a tab = storage check
+                .accessibilityAddTraits(.isButton)
             }
         }
         .background(Color(UIColor.systemBackground).ignoresSafeArea(edges: .bottom))
         .overlay(Divider(), alignment: .top)
+    }
+
+    private func runDiagnostics(_ site: Site) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        guard visited.contains(site.rawValue) else {
+            diagMessage = "Open the \(site.title) tab first, then hold it."
+            showDiag = true
+            return
+        }
+        store.diagnostics(for: site) { text in
+            diagMessage = text
+            showDiag = true
+        }
     }
 
     private func select(_ site: Site) {
@@ -122,6 +142,40 @@ extension WebStore {
             wv.reload()
         } else {
             wv.load(URLRequest(url: site.url))
+        }
+    }
+}
+
+extension WebStore {
+    /// Reports what the web view can actually see right now (for debugging persistence).
+    func diagnostics(for site: Site, completion: @escaping (String) -> Void) {
+        let wv = webView(for: site)
+        let store = wv.configuration.websiteDataStore
+        var lines = ["Tab: \(site.title)",
+                     "Data store persistent: \(store.isPersistent ? "YES" : "NO")"]
+        let backup = UserDefaults.standard.string(forKey: "ls_backup_\(site.rawValue)")
+        lines.append("Native localStorage backup: \(backup?.count ?? 0) chars")
+        store.httpCookieStore.getAllCookies { cookies in
+            let sessionOnly = cookies.filter { $0.isSessionOnly }.count
+            lines.append("Cookies: \(cookies.count) (\(sessionOnly) session-only)")
+            let js = #"""
+            let idb = 'n/a';
+            try { idb = (await indexedDB.databases()).map(d => d.name).join(', ') || 'none'; } catch (e) { idb = 'unsupported'; }
+            const keys = Object.keys(localStorage);
+            return location.href + '\n'
+              + 'localStorage keys: ' + keys.length + (keys.length ? ' (' + keys.slice(0, 6).join(', ') + ')' : '') + '\n'
+              + 'sessionStorage keys: ' + sessionStorage.length + '\n'
+              + 'IndexedDB: ' + idb;
+            """#
+            DispatchQueue.main.async {
+                wv.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
+                    switch result {
+                    case .success(let value): lines.append("Page: \(value)")
+                    case .failure(let error): lines.append("JS error: \(error.localizedDescription)")
+                    }
+                    DispatchQueue.main.async { completion(lines.joined(separator: "\n")) }
+                }
+            }
         }
     }
 }
