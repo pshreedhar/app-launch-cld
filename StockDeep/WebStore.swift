@@ -5,6 +5,7 @@ import CoreLocation
 final class WebStore: NSObject, ObservableObject {
     private var views: [Site: WKWebView] = [:]
     private var downloadDestinations: [ObjectIdentifier: URL] = [:]
+    var frameReports: [String: [String: String]] = [:]   // site -> frame href -> report json
     private let locationManager = CLLocationManager()
 
     override init() {
@@ -198,6 +199,11 @@ extension WebStore: WKScriptMessageHandler {
         let js = """
         (function(){
           var SNAPS = \(snapJSON);
+          // Optional: hide IndexedDB inside Wix iframes so the page uses its own localStorage fallback
+          // (which this backup then persists). Controlled per tab via Site.hidesIndexedDB.
+          if (\(site.hidesIndexedDB ? "true" : "false") && window !== window.top && location.hostname.slice(-12) === "filesusr.com") {
+            try { Object.defineProperty(window, "indexedDB", { value: undefined, configurable: true }); } catch (e) {}
+          }
           var H = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["\(handler)"];
           var origin = location.origin;
           var ls;
@@ -232,12 +238,44 @@ extension WebStore: WKScriptMessageHandler {
         return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
 
+    private func diagScript(site: Site) -> WKUserScript {
+        let js = """
+        (function(){
+          var D = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["frameDiag_\(site.rawValue)"];
+          if (!D) return;
+          var report = async function () {
+            var r = { href: location.href.slice(0, 120), top: window === window.top };
+            try { var a = Object.keys(localStorage); r.ls = a.length + " [" + a.slice(0, 6).join(", ") + "]"; } catch (e) { r.ls = "blocked"; }
+            try { var b = Object.keys(sessionStorage); r.ss = b.length + " [" + b.slice(0, 6).join(", ") + "]"; } catch (e) { r.ss = "blocked"; }
+            try { r.idb = (await indexedDB.databases()).map(function (d) { return d.name; }).join(", ") || "none"; } catch (e) { r.idb = "n/a"; }
+            try { r.cookie = document.cookie.length; } catch (e) { r.cookie = "n/a"; }
+            try { D.postMessage(JSON.stringify(r)); } catch (e) {}
+          };
+          setTimeout(report, 3000);
+          setInterval(report, 8000);
+        })();
+        """
+        return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
     func installLocalStorageBackup(on ucc: WKUserContentController, site: Site) {
         ucc.addUserScript(backupScript(site: site))
+        ucc.addUserScript(diagScript(site: site))
         ucc.add(self, name: "lsSync_\(site.rawValue)")
+        ucc.add(self, name: "frameDiag_\(site.rawValue)")
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name.hasPrefix("frameDiag_") {
+            let siteName = String(message.name.dropFirst("frameDiag_".count))
+            guard let json = message.body as? String else { return }
+            var href = json
+            if let d = json.data(using: .utf8),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let h = o["href"] as? String { href = h }
+            frameReports[siteName, default: [:]][href] = json
+            return
+        }
         guard let json = message.body as? String,
               let site = Site.allCases.first(where: { message.name == "lsSync_\($0.rawValue)" }) else { return }
         let o = message.frameInfo.securityOrigin
@@ -251,6 +289,7 @@ extension WebStore: WKScriptMessageHandler {
             let c = wv.configuration.userContentController
             c.removeAllUserScripts()
             c.addUserScript(backupScript(site: site))
+            c.addUserScript(diagScript(site: site))
         }
     }
 }

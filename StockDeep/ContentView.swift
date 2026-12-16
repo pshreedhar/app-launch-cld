@@ -27,6 +27,17 @@ enum Site: String, CaseIterable, Identifiable {
         }
     }
 
+    /// true = inside this tab's Wix iframe, hide IndexedDB so the page falls back to localStorage,
+    /// which the app backs up natively. Only enable for pages that have a localStorage fallback.
+    var hidesIndexedDB: Bool {
+        switch self {
+        case .stockRoI:   return true
+        case .deepPocket: return false
+        case .favourites: return false
+        case .memoryGame: return false
+        }
+    }
+
     var storeID: UUID {   // separate, persistent storage per site (iOS 17+)
         switch self {
         case .stockRoI:   return UUID(uuidString: "6A1B2C3D-0000-4000-8000-000000000001")!
@@ -74,10 +85,8 @@ struct ContentView: View {
             visited.insert(start.rawValue)
             store.show(start)
         }
-        .alert("Storage check", isPresented: $showDiag) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(diagMessage)
+        .sheet(isPresented: $showDiag) {
+            DiagnosticsView(text: diagMessage)
         }
     }
 
@@ -169,19 +178,7 @@ extension WebStore {
             let idb = 'n/a';
             try { idb = (await indexedDB.databases()).map(d => d.name).join(', ') || 'none'; } catch (e) { idb = 'unsupported'; }
             const ls = Object.keys(localStorage), ss = Object.keys(sessionStorage);
-            let out = location.href + '\n'
-              + 'localStorage (' + ls.length + '): ' + ls.slice(0, 8).join(', ') + '\n'
-              + 'sessionStorage (' + ss.length + '): ' + ss.slice(0, 8).join(', ') + '\n'
-              + 'IndexedDB: ' + idb + '\n';
-            const frames = Array.from(document.querySelectorAll('iframe'));
-            out += 'Iframes: ' + frames.length;
-            frames.slice(0, 4).forEach((f, i) => {
-              let info;
-              try { info = 'localStorage ' + f.contentWindow.localStorage.length + ', sessionStorage ' + f.contentWindow.sessionStorage.length; }
-              catch (e) { info = 'cross-origin (hidden from this check)'; }
-              out += '\n #' + (i + 1) + ' ' + (f.src || 'no src').slice(0, 70) + ' [' + (f.getAttribute('sandbox') || 'no sandbox') + '] ' + info;
-            });
-            return out;
+            return location.href + '\n  localStorage ' + ls.length + ' | sessionStorage ' + ss.length + ' | IndexedDB ' + idb;
             """#
             DispatchQueue.main.async {
                 wv.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
@@ -189,7 +186,49 @@ extension WebStore {
                     case .success(let value): lines.append("Page: \(value)")
                     case .failure(let error): lines.append("JS error: \(error.localizedDescription)")
                     }
-                    DispatchQueue.main.async { completion(lines.joined(separator: "\n")) }
+                    DispatchQueue.main.async {
+                        let reports = self.frameReports[site.rawValue] ?? [:]
+                        lines.append("")
+                        lines.append("Frames that reported: \(reports.count)")
+                        for (href, json) in reports.sorted(by: { $0.key < $1.key }) {
+                            guard let d = json.data(using: .utf8),
+                                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
+                            lines.append("")
+                            lines.append("\(o["top"] as? Bool == true ? "[top] " : "[iframe] ")\(href)")
+                            lines.append("  localStorage: \(o["ls"] ?? "?")")
+                            lines.append("  sessionStorage: \(o["ss"] ?? "?")")
+                            lines.append("  IndexedDB: \(o["idb"] ?? "?")")
+                            lines.append("  cookie chars: \(o["cookie"] ?? "?")")
+                        }
+                        completion(lines.joined(separator: "\n"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct DiagnosticsView: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Storage check")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Copy") { UIPasteboard.general.string = text }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }
                 }
             }
         }
