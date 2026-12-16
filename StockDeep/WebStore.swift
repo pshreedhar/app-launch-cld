@@ -178,48 +178,79 @@ extension WebStore: WKDownloadDelegate {
     }
 }
 
-// MARK: - localStorage backup (native copy, restored if WebKit loses it)
+// MARK: - localStorage backup (native copy per frame origin, restored if WebKit loses it)
+// Works in the main page AND inside iframes (e.g. Wix HTML components on filesusr.com).
 extension WebStore: WKScriptMessageHandler {
-    private func key(_ site: Site) -> String { "ls_backup_\(site.rawValue)" }
+    private func backupKey(_ site: Site) -> String { "ls_backup_v2_\(site.rawValue)" }
 
-    func installLocalStorageBackup(on ucc: WKUserContentController, site: Site) {
+    private func loadBackup(_ site: Site) -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: backupKey(site)) as? [String: String] ?? [:]
+    }
+
+    private func backupScript(site: Site) -> WKUserScript {
         let handler = "lsSync_\(site.rawValue)"
-        let snapshot = UserDefaults.standard.string(forKey: key(site)) ?? "null"
+        var all: [String: Any] = [:]
+        for (origin, json) in loadBackup(site) {
+            if let d = json.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) { all[origin] = o }
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: all)) ?? Data("{}".utf8)
+        let snapJSON = String(data: data, encoding: .utf8) ?? "{}"
         let js = """
         (function(){
-          if (window.top !== window) return;
+          var SNAPS = \(snapJSON);
+          var H = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["\(handler)"];
+          var origin = location.origin;
+          var ls;
+          try { ls = window.localStorage; void ls.length; } catch (e) { return; }
+          if (!H || !origin || origin === "null") return;
           try {
-            var snap = \(snapshot);
-            if (snap && localStorage.length === 0) {
-              for (var k in snap) { localStorage.setItem(k, snap[k]); }
-            }
-          } catch(e) {}
-          var timer = null;
-          function dump(){
-            try {
-              var o = {};
-              for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); o[k] = localStorage.getItem(k); }
-              window.webkit.messageHandlers.\(handler).postMessage(JSON.stringify(o));
-            } catch(e) {}
+            var snap = SNAPS[origin];
+            if (snap && ls.length === 0) { for (var k in snap) { ls.setItem(k, snap[k]); } }
+          } catch (e) {}
+          function state() {
+            var o = {};
+            for (var i = 0; i < ls.length; i++) { var key = ls.key(i); o[key] = ls.getItem(key); }
+            return JSON.stringify(o);
           }
-          function later(){ clearTimeout(timer); timer = setTimeout(dump, 300); }
+          var last = null;
+          try { last = state(); } catch (e) {}
+          function dump() {
+            try { var s = state(); if (s !== last) { last = s; H.postMessage(s); } } catch (e) {}
+          }
           try {
-            var P = Storage.prototype, s = P.setItem, r = P.removeItem, c = P.clear;
-            P.setItem    = function(){ var x = s.apply(this, arguments); if (this === window.localStorage) later(); return x; };
-            P.removeItem = function(){ var x = r.apply(this, arguments); if (this === window.localStorage) later(); return x; };
-            P.clear      = function(){ var x = c.apply(this, arguments); if (this === window.localStorage) later(); return x; };
-          } catch(e) {}
-          document.addEventListener('visibilitychange', dump);
-          window.addEventListener('pagehide', dump);
+            var P = Storage.prototype, s0 = P.setItem, r0 = P.removeItem, c0 = P.clear, t = null;
+            var later = function () { clearTimeout(t); t = setTimeout(dump, 250); };
+            P.setItem    = function () { var x = s0.apply(this, arguments); if (this === ls) later(); return x; };
+            P.removeItem = function () { var x = r0.apply(this, arguments); if (this === ls) later(); return x; };
+            P.clear      = function () { var x = c0.apply(this, arguments); if (this === ls) later(); return x; };
+          } catch (e) {}
+          setInterval(dump, 1500);
+          document.addEventListener("visibilitychange", dump);
+          window.addEventListener("pagehide", dump);
         })();
         """
-        ucc.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        ucc.add(self, name: handler)
+        return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+    }
+
+    func installLocalStorageBackup(on ucc: WKUserContentController, site: Site) {
+        ucc.addUserScript(backupScript(site: site))
+        ucc.add(self, name: "lsSync_\(site.rawValue)")
     }
 
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let json = message.body as? String,
               let site = Site.allCases.first(where: { message.name == "lsSync_\($0.rawValue)" }) else { return }
-        UserDefaults.standard.set(json, forKey: key(site))
+        let o = message.frameInfo.securityOrigin
+        let origin = o.port == 0 ? "\(o.`protocol`)://\(o.host)" : "\(o.`protocol`)://\(o.host):\(o.port)"
+        var all = loadBackup(site)
+        if all[origin] == json { return }
+        all[origin] = json
+        UserDefaults.standard.set(all, forKey: backupKey(site))
+        // keep the embedded snapshot current so a reload never restores stale data
+        if let wv = views[site] {
+            let c = wv.configuration.userContentController
+            c.removeAllUserScripts()
+            c.addUserScript(backupScript(site: site))
+        }
     }
 }
