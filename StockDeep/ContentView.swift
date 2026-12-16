@@ -47,7 +47,19 @@ enum Site: String, CaseIterable, Identifiable {
         }
     }
 
-    var url: URL {
+    /// Optional: load the embedded page directly (first-party) instead of through the Wix page around it.
+    var directURL: URL? {
+        switch self {
+        case .stockRoI:
+            return URL(string: "https://www-txsolve-com.filesusr.com/html/f003aa_cf70f82c10db2b86b28fa55c1e7c3212.html")
+        default:
+            return nil
+        }
+    }
+
+    var url: URL { directURL ?? pageURL }
+
+    var pageURL: URL {
         switch self {
         case .stockRoI:   return URL(string: "https://www.txsolve.com/stockroi99")!
         case .deepPocket: return URL(string: "https://www.txsolve.com/testdp")!
@@ -199,6 +211,9 @@ extension WebStore {
                             lines.append("  sessionStorage: \(o["ss"] ?? "?")")
                             lines.append("  IndexedDB: \(o["idb"] ?? "?")")
                             lines.append("  cookie chars: \(o["cookie"] ?? "?")")
+                            lines.append("  IndexedDB open test: \(o["idbProbe"] ?? "not run yet")")
+                            lines.append("  app state: \(o["app"] ?? "n/a")")
+                            lines.append("  JS errors: \(o["errs"] ?? "none")")
                         }
                         completion(lines.joined(separator: "\n"))
                     }
