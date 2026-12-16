@@ -243,12 +243,40 @@ extension WebStore: WKScriptMessageHandler {
         (function(){
           var D = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers["frameDiag_\(site.rawValue)"];
           if (!D) return;
+          var errs = [], probed = false;
+          window.addEventListener("error", function (e) {
+            errs.push((e.message || "error") + " @line " + (e.lineno || "?"));
+            if (errs.length > 3) errs.shift();
+          });
+          window.addEventListener("unhandledrejection", function (e) {
+            errs.push("promise: " + String((e.reason && e.reason.message) || e.reason));
+            if (errs.length > 3) errs.shift();
+          });
           var report = async function () {
             var r = { href: location.href.slice(0, 120), top: window === window.top };
             try { var a = Object.keys(localStorage); r.ls = a.length + " [" + a.slice(0, 6).join(", ") + "]"; } catch (e) { r.ls = "blocked"; }
             try { var b = Object.keys(sessionStorage); r.ss = b.length + " [" + b.slice(0, 6).join(", ") + "]"; } catch (e) { r.ss = "blocked"; }
             try { r.idb = (await indexedDB.databases()).map(function (d) { return d.name; }).join(", ") || "none"; } catch (e) { r.idb = "n/a"; }
             try { r.cookie = document.cookie.length; } catch (e) { r.cookie = "n/a"; }
+            try {
+              var em = document.getElementById("empty"), mn = document.getElementById("main");
+              r.app = "KV " + (typeof window.KV) + (window.KV === window.localStorage ? " (=localStorage)" : "")
+                + ", #empty.hidden=" + (em ? em.hidden : "n/a") + ", #main.hidden=" + (mn ? mn.hidden : "n/a");
+            } catch (e) { r.app = "n/a"; }
+            r.errs = errs.join(" | ") || "none";
+            if (!probed) {
+              probed = true;
+              try {
+                r.idbProbe = await new Promise(function (res) {
+                  var t = setTimeout(function () { res("HANGS (no response in 2.5s)"); }, 2500);
+                  var q = indexedDB.open("__probe__");
+                  q.onsuccess = function () { clearTimeout(t); try { q.result.close(); indexedDB.deleteDatabase("__probe__"); } catch (e) {} res("ok"); };
+                  q.onerror = function () { clearTimeout(t); res("error"); };
+                });
+              } catch (e) { r.idbProbe = "n/a (hidden)"; }
+              window.__idbProbe = r.idbProbe;
+            }
+            r.idbProbe = window.__idbProbe;
             try { D.postMessage(JSON.stringify(r)); } catch (e) {}
           };
           setTimeout(report, 3000);
