@@ -153,8 +153,15 @@ extension WebStore {
         let store = wv.configuration.websiteDataStore
         var lines = ["Tab: \(site.title)",
                      "Data store persistent: \(store.isPersistent ? "YES" : "NO")"]
-        let backup = UserDefaults.standard.string(forKey: "ls_backup_\(site.rawValue)")
-        lines.append("Native localStorage backup: \(backup?.count ?? 0) chars")
+        let backup = UserDefaults.standard.dictionary(forKey: "ls_backup_v2_\(site.rawValue)") as? [String: String] ?? [:]
+        if backup.isEmpty {
+            lines.append("Native backup: empty")
+        } else {
+            lines.append("Native backup (per frame origin):")
+            for (origin, json) in backup.sorted(by: { $0.key < $1.key }) {
+                lines.append("  \(origin): \(json.count) chars")
+            }
+        }
         store.httpCookieStore.getAllCookies { cookies in
             let sessionOnly = cookies.filter { $0.isSessionOnly }.count
             lines.append("Cookies: \(cookies.count) (\(sessionOnly) session-only)")
