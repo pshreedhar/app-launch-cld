@@ -161,11 +161,20 @@ extension WebStore {
             let js = #"""
             let idb = 'n/a';
             try { idb = (await indexedDB.databases()).map(d => d.name).join(', ') || 'none'; } catch (e) { idb = 'unsupported'; }
-            const keys = Object.keys(localStorage);
-            return location.href + '\n'
-              + 'localStorage keys: ' + keys.length + (keys.length ? ' (' + keys.slice(0, 6).join(', ') + ')' : '') + '\n'
-              + 'sessionStorage keys: ' + sessionStorage.length + '\n'
-              + 'IndexedDB: ' + idb;
+            const ls = Object.keys(localStorage), ss = Object.keys(sessionStorage);
+            let out = location.href + '\n'
+              + 'localStorage (' + ls.length + '): ' + ls.slice(0, 8).join(', ') + '\n'
+              + 'sessionStorage (' + ss.length + '): ' + ss.slice(0, 8).join(', ') + '\n'
+              + 'IndexedDB: ' + idb + '\n';
+            const frames = Array.from(document.querySelectorAll('iframe'));
+            out += 'Iframes: ' + frames.length;
+            frames.slice(0, 4).forEach((f, i) => {
+              let info;
+              try { info = 'localStorage ' + f.contentWindow.localStorage.length + ', sessionStorage ' + f.contentWindow.sessionStorage.length; }
+              catch (e) { info = 'cross-origin (hidden from this check)'; }
+              out += '\n #' + (i + 1) + ' ' + (f.src || 'no src').slice(0, 70) + ' [' + (f.getAttribute('sandbox') || 'no sandbox') + '] ' + info;
+            });
+            return out;
             """#
             DispatchQueue.main.async {
                 wv.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
